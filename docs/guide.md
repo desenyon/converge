@@ -4,9 +4,7 @@ A local Rust CLI and MCP server for agents working across repositories. Trace a 
 
 [Design and research](PRODUCT.md) · [Milestones](superpowers/plans/2026-12-20-converge.md) · [Tested scope](CURRENT_STATE.md)
 
-Converge 0.5.0 is source-available under the [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE). Section 2 excludes Anthropic and other defined parties. Independent users may choose their own tools for their own non-Anthropic purposes. Redistributors must preserve the notices and exclusions. Third-party dependencies retain their own licenses.
-
-The [upstream template](https://github.com/the-shop/mitnc/blob/c60939f0d38bcd3368c16680de33d2cf96adb87a/LICENSE) uses the custom identifier `LicenseRef-MITNC-1.0`.
+Converge is licensed under the [MIT License](../LICENSE). Third-party dependencies retain their own licenses.
 
 ## Start with a question
 

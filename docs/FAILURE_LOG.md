@@ -6,7 +6,7 @@ Three added tests failed on recipe ordering, scope and structured CLI errors. Tw
 
 The example smoke test was first launched while the release build was still linking. It passed after the binary was available. See CURRENT_STATE for final results.
 
-The package audit found an advisory affecting the bundled SQLite dependency. Updating rusqlite to 0.41.1 selected libsqlite3-sys 0.39.1 and the subsequent audit passed. The rewritten CLI originally had no license. Cargo Deny now recognizes MITNC-1.0 through a file hash and a crate-specific exception.
+The package audit found an advisory affecting the bundled SQLite dependency. Updating rusqlite to 0.41.1 selected libsqlite3-sys 0.39.1 and the subsequent audit passed. The rewritten CLI originally had no license. The crate now declares MIT in its manifest.
 
 The first k3d image import reported success despite an internal missing digest. Explicit platform selection and a direct import into the disposable node fixed the missing image. A dynamic API port of zero was written literally to kubeconfig, so the test wrapper now selects an available loopback port first.
 

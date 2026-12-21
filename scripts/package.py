@@ -30,12 +30,13 @@ def main():
     license_file = Path("LICENSE")
     if license_file.is_symlink() or not license_file.is_file():
         parser.error("the repository LICENSE must be a regular file")
-    license_id = "LicenseRef-MITNC-1.0"
-    if f"SPDX-License-Identifier: {license_id}" not in license_file.read_text(encoding="utf-8").splitlines():
-        parser.error("expected the MITNC-1.0 license")
-    version = run(binary, "--version")
     with Path("crates/converge-cli/Cargo.toml").open("rb") as manifest:
-        expected = tomllib.load(manifest)["package"]["version"]
+        metadata = tomllib.load(manifest)["package"]
+    license_id = metadata.get("license")
+    if license_id != "MIT" or not license_file.read_text(encoding="utf-8").startswith("MIT License\n"):
+        parser.error("expected MIT in the crate manifest and repository LICENSE")
+    version = run(binary, "--version")
+    expected = metadata["version"]
     if version != f"converge {expected}":
         parser.error(f"expected converge {expected}, got {version}")
     host = f"{platform.system().lower()}-{platform.machine().lower()}"

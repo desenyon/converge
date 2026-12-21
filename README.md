@@ -98,4 +98,4 @@ The server starts read-only. An operator can issue a [single-use grant](docs/gui
 
 ## License
 
-Converge is source-available under [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic and other defined parties. Read the terms before redistributing.
+Converge is licensed under the [MIT License](LICENSE).

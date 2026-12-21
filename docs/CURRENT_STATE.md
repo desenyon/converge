@@ -10,7 +10,7 @@ The [CI workflow](https://github.com/desenyon/converge/actions/workflows/ci.yml)
 - Live Compose checks used two concurrent Python stacks with the same declared name, a SQLite health check, a dependent HTTP service, dynamic loopback endpoints and isolated volumes. A broken health check failed and an unrelated volume survived cleanup.
 - On disposable k3d, a revision change invalidated an approval. A valid Deployment image rollout passed, a deliberately unavailable image triggered verified rollback, and an unprivileged service account was denied. Only existing Deployment image changes are implemented.
 - With 10,001 files and warm caches, median context latency dropped from 61.51 to 58.14 ms with identical 514-byte JSON. Listing a saved plan dropped from 59.45 to 3.96 ms by reading local state directly. Each measurement used 17 fresh release processes on Apple Silicon, alternating the previous and current build. The fixture has one Python manifest and 10,000 small modules.
-- Cargo Audit, Cargo Deny and Cargo Machete checked the dependency graph. The [MITNC-1.0 license](../LICENSE) has a file-specific exception in Cargo Deny.
+- Cargo Audit, Cargo Deny and Cargo Machete checked the dependency graph. Cargo Deny accepts the [MIT License](../LICENSE) without a project-specific exception.
 
 ## Operational limits
 
