@@ -1,0 +1,24 @@
+name: shared
+services:
+  db:
+    image: python:3.13-slim
+    command: ["python","-c","import sqlite3,http.server; db=sqlite3.connect('/data/test.db'); db.execute('create table if not exists demo(id int)'); http.server.test(port=8050)"]
+    volumes: ["storage:/data"]
+    healthcheck:
+      test: ["CMD","python","-c","import sqlite3;sqlite3.connect('/data/test.db').execute('select * from demo')"]
+      interval: 1s
+      timeout: 1s
+      retries: 5
+  api:
+    image: python:3.13-slim
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "http.server", "8050"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('db', 8050), 1); socket.create_connection(('localhost', 8050), 1)"]
+      interval: 1s
+      timeout: 2s
+      retries: 5
+volumes:
+  storage: {}

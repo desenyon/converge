@@ -1,0 +1,4 @@
+[
+  {"name":"api","project":"api/pyproject.toml","goal":"verify","then":["test"]},
+  {"name":"web","project":"web/package.json","goal":"test","then":["build"],"after":["api"]}
+]

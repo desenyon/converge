@@ -1,0 +1,4 @@
+[
+  {"name":"verify","project":"api/pyproject.toml","goal":"verify"},
+  {"name":"reproduce","project":"api/pyproject.toml","goal":"test","after":["verify"]}
+]

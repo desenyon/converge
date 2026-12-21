@@ -1,0 +1,11 @@
+CREATE TABLE plans (
+  id TEXT PRIMARY KEY, policy TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  body TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY, plan TEXT NOT NULL REFERENCES plans(id),
+  step INTEGER NOT NULL, state TEXT NOT NULL, receipt TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX events_of_plan ON events(plan,step,seq);
+PRAGMA user_version=1;

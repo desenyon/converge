@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.concatenate.dev/converge/response-2.0.0.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion","kind","sourceFingerprint","evidence","uncertainty","next","data","exitCode"],
+  "properties": {
+    "schemaVersion":{"const":"2.0.0"},
+    "kind":{"type":"string"},
+    "sourceFingerprint":{"type":"string"},
+    "evidence":{"type":"array","items":{"type":"string"}},
+    "uncertainty":{"type":"array","items":{"type":"string"}},
+    "next":{"type":"array","items":{"type":"string"}},
+    "data":{"type":"object"},
+    "exitCode":{"type":"integer","minimum":0,"maximum":10}
+  }
+}

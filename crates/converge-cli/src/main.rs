@@ -1,553 +1,489 @@
-//! Converge native command-line interface.
+//! Converge. Evidence, plans and resumable checks for one explicit repository.
+mod cluster;
+mod compose;
+mod external;
+mod grant;
+mod graph;
+mod mcp;
+mod packages;
+mod plan;
+mod runner;
+mod scan;
+mod sessions;
+mod store;
+mod transaction;
+mod ui;
+use clap::{Parser, Subcommand};
+use plan::{Goal, Policy};
+use scan::Snapshot;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+use store::Store;
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::process::ExitCode;
+#[derive(Debug)]
+struct Error(u8, String);
+type Result<T> = std::result::Result<T, Error>;
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Self(3, e.to_string())
+    }
+}
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Self(10, e.to_string())
+    }
+}
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Self(2, e.to_string())
+    }
+}
 
-use clap::{Args, Parser, Subcommand};
-use converge_core::ConvergeError;
-
-#[derive(Debug, Parser)]
+#[derive(Parser)]
 #[command(
     name = "converge",
     version,
-    about = "Local-first dependency intelligence"
+    about = "Inspect a checkout, plan work and resume verified milestones"
 )]
 struct Cli {
-    /// Prohibit uv network access (also available through configuration).
     #[arg(long, global = true)]
-    offline: bool,
-    /// Maximum time in seconds for each external command.
-    #[arg(long, global = true, value_parser = clap::value_parser!(u64).range(1..))]
-    timeout: Option<u64>,
+    json: bool,
     #[command(subcommand)]
-    command: Command,
+    cmd: Option<Cmd>,
 }
-
-#[derive(Debug, Subcommand)]
-enum Command {
-    /// Discover repository and host evidence without mutation.
-    Discover(TargetArgs),
-    /// Check repository consistency without mutation.
-    Check(TargetArgs),
-    /// Show the typed dependency graph.
-    Graph(TargetArgs),
-    /// Diagnose repository inconsistencies.
-    Diagnose(TargetArgs),
-    /// Create a typed repair plan.
-    Plan(TargetArgs),
-    /// Explain evidence or a repair decision.
-    Explain(TargetArgs),
-    /// Validate the current project or a repair plan.
-    Verify(TargetArgs),
-    /// Apply an explicitly identified, freshly validated repair plan.
-    Apply(ApplyArgs),
-    /// Undo the latest successful host transaction.
-    Undo(TargetArgs),
-    /// Read the repository-local append-only audit log.
-    Audit(TargetArgs),
-    /// Discover, plan, validate, and optionally apply.
-    Solve(SolveArgs),
-    /// Show available external tools.
-    Tools,
-    /// Check host readiness.
-    Doctor,
-    /// Inspect typed configuration.
-    Config(ConfigArgs),
+#[derive(Subcommand)]
+enum Cmd {
+    /// Inspect a deployment, preview an image patch or approve a local rollout
+    Cluster(cluster::Cluster),
+    /// Rehearse a local Compose stack, check health and TCP, then tear it down
+    Compose(compose::Smoke),
+    /// Compact, read-only project orientation
+    Context {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Detailed declarations, packages, services and resources
+    Inspect {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Report malformed evidence and unsafe file types
+    Check {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Trace source paths, dependencies, images and dependent services
+    Impact { path: PathBuf, subject: String },
+    /// Compile milestones. No writes unless --save is used
+    Plan {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(long, value_enum, default_value = "verify")]
+        goal: Goal,
+        #[arg(long)]
+        project: Option<String>,
+        /// Claim this local port for the run and pass PORT to commands
+        #[arg(long,value_parser=clap::value_parser!(u16).range(1024..))]
+        port: Option<u16>,
+        /// Validate a candidate lock or follow verification with another task in the same copy
+        #[arg(long, value_enum)]
+        then: Vec<Goal>,
+        /// Read a repository-relative JSON milestone graph
+        #[arg(long, conflicts_with_all=["project","then","goal"])]
+        recipe: Option<String>,
+        #[arg(long)]
+        online: bool,
+        #[arg(long,default_value="120",value_parser=clap::value_parser!(u64).range(1..=3600))]
+        timeout: u64,
+        #[arg(long)]
+        save: bool,
+    },
+    /// List local plan identifiers
+    Plans {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Retrieve a saved event receipt without rescanning project files
+    Artifact { path: PathBuf, id: String },
+    /// Show step receipts, blockers and the next action
+    Resume { path: PathBuf, id: String },
+    /// Run approved steps in a copy. Only use on trusted projects
+    Run {
+        path: PathBuf,
+        id: String,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        one: bool,
+        #[arg(long)]
+        retry: bool,
+        #[arg(long)]
+        online: bool,
+    },
+    /// Validate package changes in a copy and save a content-bound proposal
+    Package {
+        path: PathBuf,
+        #[command(flatten)]
+        request: packages::Request,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Reopen a saved package diff and check for drift without running tools
+    Review { path: PathBuf, id: String },
+    /// Revalidate a trusted proposal and install it in this checkout
+    Apply {
+        path: PathBuf,
+        id: String,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        online: bool,
+    },
+    /// Restore the latest installation or recover an interrupted change
+    Undo {
+        path: PathBuf,
+        id: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List package proposals, installs and recovery status
+    History {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+    /// Issue one short-lived MCP execution grant for a trusted offline plan
+    Authorize {
+        path: PathBuf,
+        id: String,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long,default_value="300",value_parser=clap::value_parser!(u64).range(1..=900))]
+        ttl: u64,
+    },
+    /// Serve agent tools on stdin/stdout. Read-only unless given a grant
+    Mcp {
+        #[command(subcommand)]
+        action: Server,
+    },
 }
-
-#[derive(Debug, Args)]
-struct ConfigArgs {
-    #[command(subcommand)]
-    command: ConfigCommand,
+#[derive(Subcommand)]
+enum Server {
+    Serve {
+        #[arg(long)]
+        grant: Option<String>,
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
-
-#[derive(Debug, Subcommand)]
-enum ConfigCommand {
-    /// Explain every resolved value and its winning source.
-    Explain(TargetArgs),
+fn response(kind: &str, s: Option<&Snapshot>, code: u8, data: Value, next: &[&str]) -> Value {
+    json!({"schemaVersion":"2.0.0","kind":kind,"sourceFingerprint":s.map_or("",|s|&s.fingerprint),"exitCode":code,"data":data,
+ "evidence":s.map(|s|s.evidence.iter().take(20).collect::<Vec<_>>()).unwrap_or_default(),"uncertainty":s.map(|s|s.uncertainty.iter().take(20).collect::<Vec<_>>()).unwrap_or_default(),"next":next})
 }
-
-#[derive(Debug, Args)]
-struct TargetArgs {
-    /// Repository directory to inspect.
-    #[arg(default_value = ".")]
-    path: PathBuf,
-    /// Emit schema-versioned JSON only.
-    #[arg(long)]
-    json: bool,
-    /// Emit SARIF 2.1.0 diagnostics only.
-    #[arg(long, conflicts_with = "json")]
-    sarif: bool,
-}
-
-#[derive(Debug, Args)]
-#[allow(clippy::struct_excessive_bools)]
-struct SolveArgs {
-    /// Repository directory to solve.
-    #[arg(default_value = ".")]
-    path: PathBuf,
-    /// Perform safe stages through plan generation only.
-    #[arg(long)]
-    dry_run: bool,
-    /// Permit a validated plan to be applied noninteractively.
-    #[arg(long)]
-    yes: bool,
-    /// Prohibit lockfile changes.
-    #[arg(long)]
-    frozen: bool,
-    /// Emit schema-versioned JSON only.
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Debug, Args)]
-struct ApplyArgs {
-    /// Repository directory containing the planned state.
-    path: PathBuf,
-    /// Exact plan identifier emitted by `converge plan`.
-    plan_id: String,
-    /// Confirm noninteractive host mutation.
-    #[arg(long)]
-    yes: bool,
-    /// Emit schema-versioned JSON only.
-    #[arg(long)]
-    json: bool,
-}
-
-#[tokio::main]
-async fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let json_mode = matches!(
-        &cli.command,
-        Command::Discover(args)
-            | Command::Check(args)
-            | Command::Graph(args)
-            | Command::Diagnose(args)
-            | Command::Plan(args)
-            | Command::Explain(args)
-            | Command::Verify(args)
-            | Command::Undo(args)
-            | Command::Audit(args)
-            if args.json || args.sarif
-    ) || matches!(&cli.command, Command::Solve(args) if args.json)
-        || matches!(&cli.command, Command::Apply(args) if args.json)
-        || matches!(&cli.command, Command::Config(ConfigArgs { command: ConfigCommand::Explain(args) }) if args.json || args.sarif);
-
-    converge_telemetry::init(json_mode);
-    match run(cli).await {
-        Ok(code) => ExitCode::from(code),
-        Err(error) => {
-            if json_mode {
-                println!(
-                    "{{\"schemaVersion\":\"1.0.0\",\"kind\":\"error\",\"message\":{}}}",
-                    serde_json_escape(&error.to_string())
-                );
-            } else {
-                eprintln!("{error}");
-            }
-            ExitCode::from(error.exit_code())
-        }
+fn suggestion(op: &str, root: &Path, id: &str, online: bool, retry: bool) -> Value {
+    let mut cmd = json!(["converge", op, root, id, "--yes"]);
+    if online {
+        cmd.as_array_mut().unwrap().push(json!("--online"))
     }
-}
-
-#[allow(clippy::too_many_lines)]
-async fn run(cli: Cli) -> Result<u8, ConvergeError> {
-    let overrides = converge_core::ConfigOverrides {
-        network: cli.offline.then_some(converge_model::NetworkPolicy::Deny),
-        command_timeout_seconds: cli.timeout,
-        ..Default::default()
-    };
-    match cli.command {
-        Command::Discover(args) => {
-            reject_sarif(&args)?;
-            let snapshot = converge_discovery::discover(&args.path)?;
-            if args.json {
-                println!("{}", converge_report::to_json(&snapshot)?);
-            } else {
-                println!(
-                    "Repository: {}\nFingerprint: {}\nEvidence: {}",
-                    snapshot.repository.target,
-                    snapshot.repository.source_fingerprint,
-                    snapshot.evidence.len()
-                );
-            }
-            Ok(0)
-        }
-        Command::Graph(args) => {
-            reject_sarif(&args)?;
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let graph = converge_graph::build_graph(&snapshot);
-            if args.json {
-                println!("{}", converge_report::to_json(&graph)?);
-            } else {
-                println!(
-                    "Graph: {} nodes, {} edges",
-                    graph.nodes.len(),
-                    graph.edges.len()
-                );
-            }
-            Ok(0)
-        }
-        Command::Check(args) | Command::Diagnose(args) => {
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let report = converge_planner::diagnose(&snapshot);
-            if args.json {
-                println!("{}", converge_report::to_json(&report)?);
-            } else if args.sarif {
-                println!("{}", converge_report::to_sarif(&report)?);
-            } else if report.diagnostics.is_empty() {
-                println!("{}: no issues detected", snapshot.repository.target);
-            } else {
-                for diagnostic in &report.diagnostics {
-                    println!(
-                        "{:?} {}: {}",
-                        diagnostic.severity, diagnostic.id, diagnostic.explanation
-                    );
-                }
-            }
-            Ok(u8::from(!report.diagnostics.is_empty()))
-        }
-        Command::Plan(args) => {
-            reject_sarif(&args)?;
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let diagnostics = converge_planner::diagnose(&snapshot);
-            let config = effective_config(&args.path, &overrides)?;
-            let plan = converge_planner::plan_with_config(&snapshot, &diagnostics, &config.config);
-            if args.json {
-                println!("{}", converge_report::to_json(&plan)?);
-            } else {
-                println!("Plan {}: {}", plan.plan_id, plan.objective);
-                for action in &plan.actions {
-                    println!("  {}", action.id());
-                }
-            }
-            Ok(0)
-        }
-        Command::Explain(args) => {
-            reject_sarif(&args)?;
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let report = converge_planner::diagnose(&snapshot);
-            if args.json {
-                println!("{}", converge_report::to_json(&report)?);
-            } else if report.diagnostics.is_empty() {
-                println!("No repair is required by deterministic diagnostics.");
-            } else {
-                for diagnostic in &report.diagnostics {
-                    println!(
-                        "{}\n  Evidence: {}",
-                        diagnostic.explanation,
-                        diagnostic.evidence.join(", ")
-                    );
-                }
-            }
-            Ok(0)
-        }
-        Command::Verify(args) => {
-            reject_sarif(&args)?;
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let diagnostics = converge_planner::diagnose(&snapshot);
-            let config = effective_config(&args.path, &overrides)?;
-            let plan = converge_planner::plan_with_config(&snapshot, &diagnostics, &config.config);
-            let validated =
-                converge_sandbox::validate_prepared_with_config(&args.path, &plan, &config.config)
-                    .await?;
-            let report = validated.report();
-            if args.json {
-                println!("{}", converge_report::to_json(&report)?);
-            } else {
-                println!(
-                    "Plan {} validation: {}",
-                    plan.plan_id,
-                    if report.passed { "passed" } else { "failed" }
-                );
-            }
-            Ok(if report.passed { 0 } else { 5 })
-        }
-        Command::Apply(args) => {
-            let config = execution_config(&args.path, &overrides, args.yes)?;
-            if !config.config.auto_apply {
-                return Err(ConvergeError::InvalidInvocation(
-                    "apply requires --yes after reviewing the plan identifier".to_owned(),
-                ));
-            }
-            let snapshot = converge_discovery::discover(&args.path)?;
-            let diagnostics = converge_planner::diagnose(&snapshot);
-            let plan = converge_planner::plan_with_config(&snapshot, &diagnostics, &config.config);
-            if plan.plan_id != args.plan_id {
-                return Err(ConvergeError::Validation(format!(
-                    "plan identifier does not match current repository state; expected {}",
-                    plan.plan_id
-                )));
-            }
-            if !requires_mutation(&plan) {
-                return Err(ConvergeError::InvalidInvocation(
-                    "selected plan contains no host mutation".to_owned(),
-                ));
-            }
-            let (verification, receipt) = apply_workflow(&args.path, &plan, &config).await?;
-            if args.json {
-                println!("{}", converge_report::to_json(&receipt)?);
-            } else {
-                println!(
-                    "Applied {} after {} passing checks. Undo with: converge undo {}",
-                    receipt.plan_id,
-                    verification.checks.len(),
-                    args.path.display()
-                );
-            }
-            Ok(0)
-        }
-        Command::Undo(args) => {
-            reject_sarif(&args)?;
-            let receipt = converge_executor::undo_last(&args.path)?;
-            if args.json {
-                println!("{}", converge_report::to_json(&receipt)?);
-            } else {
-                println!("Undid {} ({} files)", receipt.plan_id, receipt.files.len());
-            }
-            Ok(0)
-        }
-        Command::Audit(args) => {
-            reject_sarif(&args)?;
-            let report = converge_store::Store::read_audit(&args.path.join(".converge/state.db"))?;
-            if args.json {
-                println!("{}", converge_report::to_json(&report)?);
-            } else if report.records.is_empty() {
-                println!("No audit events recorded.");
-            } else {
-                for record in report.records {
-                    println!("{} {}", record.recorded_at, record.event_id);
-                }
-            }
-            Ok(0)
-        }
-        Command::Solve(args) => {
-            let (report, code) = solve_workflow(&args, &overrides).await?;
-            if args.json {
-                println!("{}", converge_report::to_json(&report)?);
-            } else {
-                print_solve_summary(&report, args.dry_run, args.yes);
-            }
-            Ok(code)
-        }
-        Command::Tools => {
-            let uv = converge_executor::detect_tool("uv")?;
-            println!("{}", uv.version);
-            Ok(0)
-        }
-        Command::Doctor => {
-            let uv = converge_executor::detect_tool("uv")?;
-            println!("Converge host bootstrap is ready; {}", uv.version);
-            Ok(0)
-        }
-        Command::Config(ConfigArgs {
-            command: ConfigCommand::Explain(args),
-        }) => {
-            reject_sarif(&args)?;
-            let explanation = effective_config(&args.path, &overrides)?;
-            if args.json {
-                println!("{}", converge_report::to_json(&explanation)?);
-            } else {
-                for setting in explanation.settings {
-                    println!("{} = {} ({})", setting.name, setting.value, setting.source);
-                }
-            }
-            Ok(0)
-        }
+    if retry {
+        cmd.as_array_mut().unwrap().push(json!("--retry"))
     }
+    cmd
 }
-
-fn reject_sarif(args: &TargetArgs) -> Result<(), ConvergeError> {
-    if args.sarif {
-        Err(ConvergeError::InvalidInvocation(
-            "--sarif is supported only by check and diagnose".to_owned(),
-        ))
-    } else {
-        Ok(())
+fn problem(e: Error) -> Value {
+    response(
+        "error",
+        None,
+        e.0,
+        json!({"message":e.1}),
+        &["review inputs and refresh context"],
+    )
+}
+fn read(root: &Path, op: &str, arg: &str, policy: Policy, save: bool) -> Result<Value> {
+    if op == "artifact" {
+        let data = Store::open(root, false)?.artifact(arg)?;
+        return Ok(response("artifact", None, 0, data, &["resume"]));
     }
-}
-
-async fn solve_workflow(
-    args: &SolveArgs,
-    overrides: &converge_core::ConfigOverrides,
-) -> Result<(converge_model::SolveReport, u8), ConvergeError> {
-    let discovery = converge_discovery::discover(&args.path)?;
-    let diagnostics = converge_planner::diagnose(&discovery);
-    let config = execution_config(&args.path, overrides, args.yes)?;
-    let selected_plan =
-        converge_planner::plan_with_config(&discovery, &diagnostics, &config.config);
-
-    if args.frozen
-        && selected_plan.actions.iter().any(|action| {
-            matches!(
-                action,
-                converge_model::RepairAction::GenerateLockfile { .. }
-                    | converge_model::RepairAction::RefreshLockfile { .. }
-            )
-        })
-    {
-        return Err(ConvergeError::UnsatisfiedConstraints(
-            "--frozen prohibits the selected lockfile action".to_owned(),
+    if op == "review" {
+        return packages::review(root, arg);
+    }
+    if op == "history" {
+        return transaction::history(root);
+    }
+    if op == "plans" {
+        return Ok(response(
+            "plans",
+            None,
+            0,
+            Store::open(root, false)?.list()?,
+            &["resume"],
         ));
     }
-
-    let mut report = converge_model::SolveReport {
-        schema_version: converge_model::SCHEMA_VERSION.to_owned(),
-        kind: "solveReport".to_owned(),
-        discovery,
-        diagnostics,
-        selected_plan,
-        verification: None,
-        applied_changes: None,
-        reproduction: vec![converge_model::ToolInvocation {
-            tool: "converge".to_owned(),
-            arguments: vec![
-                "solve".to_owned(),
-                args.path.to_string_lossy().into_owned(),
-                "--yes".to_owned(),
-            ],
-            required: true,
-            timeout_seconds: 0,
-        }],
-    };
-
-    let reproduction = &mut report.reproduction[0].arguments;
-    if config.config.network == converge_model::NetworkPolicy::Deny {
-        reproduction.push("--offline".to_owned());
+    let s = scan::inventory(root, save || matches!(op, "resume" | "impact"))?;
+    let reply = |code, data, next: &[&str]| response(op, Some(&s), code, data, next);
+    Ok(match op {
+        "context" => reply(0, s.compact(), &["inspect", "plan"]),
+        "inspect" => reply(0, json!(s), &["impact", "plan"]),
+        "check" => reply(
+            u8::from(!s.issues.is_empty()),
+            json!({"issues":s.issues,"scope":"static evidence only"}),
+            &["inspect"],
+        ),
+        "impact" => reply(0, s.impact(arg), &["inspect"]),
+        "plan" => {
+            let p = plan::compile(&s, root, policy)?;
+            if save {
+                Store::open(root, true)?.save(&p, &s)?;
+            }
+            let blocked = !p.blockers.is_empty();
+            let mut data = json!(p);
+            if save && !blocked {
+                data["suggestedCommand"] = suggestion("run", root, &p.id, p.policy.online, false);
+            }
+            reply(
+                u8::from(blocked),
+                data,
+                if blocked {
+                    &["resolve blockers and replan"]
+                } else if save {
+                    &["review plan before run"]
+                } else {
+                    &["save the plan with --save"]
+                },
+            )
+        }
+        "resume" => handoff(&Store::open(root, false)?, root, &s, arg)?,
+        _ => return Err(Error(2, "unknown operation".into())),
+    })
+}
+fn handoff(store: &Store, root: &Path, s: &Snapshot, id: &str) -> Result<Value> {
+    let policy = store.policy(id)?;
+    if store.fingerprint(id)? != s.fingerprint {
+        return Ok(response(
+            "resume",
+            Some(s),
+            1,
+            json!({"id":id,"state":"stale","changes":store.changes(id,s)?,"policy":policy,"events":store.events(id)?.iter().take(10).collect::<Vec<_>>()}),
+            &["review changes and replan"],
+        ));
     }
-    reproduction.extend([
-        "--timeout".to_owned(),
-        config.config.command_timeout_seconds.to_string(),
-    ]);
-    if args.frozen {
-        reproduction.push("--frozen".to_owned());
-    }
-    if args.dry_run {
-        return Ok((report, 0));
-    }
-    if requires_mutation(&report.selected_plan) && !args.yes && !config.config.auto_apply {
-        return Ok((report, 1));
-    }
-
-    if requires_mutation(&report.selected_plan) {
-        let (verification, receipt) =
-            apply_workflow(&args.path, &report.selected_plan, &config).await?;
-        report.verification = Some(verification);
-        report.applied_changes = Some(receipt);
+    let plan = plan::compile(s, root, policy)?;
+    let events = store.events(id)?;
+    let mut state = "passed";
+    let mut next = None;
+    if id != plan.id {
+        state = "stale"
+    } else if !plan.blockers.is_empty() {
+        state = "blocked"
     } else {
-        let verification = converge_sandbox::validate_prepared_with_config(
-            &args.path,
-            &report.selected_plan,
-            &config.config,
-        )
-        .await?
-        .report()
-        .clone();
-        let code = if verification.passed { 0 } else { 5 };
-        report.verification = Some(verification);
-        return Ok((report, code));
+        for (step, status) in plan.steps.iter().zip(plan.progress(&events)?) {
+            if status == "passed" {
+                continue;
+            }
+            state = status;
+            next = Some(step);
+            break;
+        }
     }
-    Ok((report, 0))
+    let advice = match state {
+        "stale" | "blocked" => "make a new plan",
+        "unconfirmed" | "failed" => "review last attempt before run --retry",
+        "ready" => "run the next milestone after approval",
+        _ => "review evidence",
+    };
+    Ok(response(
+        "resume",
+        Some(s),
+        u8::from(matches!(
+            state,
+            "failed" | "blocked" | "stale" | "unconfirmed"
+        )),
+        json!({"id":id,"state":state,"suggestedCommand":next.map(|_|suggestion("run",root,id,plan.policy.online,state!="ready")),"nextStep":next,"events":events.iter().take(30).collect::<Vec<_>>(),"policy":plan.policy,"blockers":plan.blockers}),
+        &[advice],
+    ))
 }
-
-async fn apply_workflow(
-    target: &std::path::Path,
-    plan: &converge_model::RepairPlan,
-    config: &converge_model::ConfigExplanation,
-) -> Result<
-    (
-        converge_model::VerificationReport,
-        converge_model::TransactionReceipt,
-    ),
-    ConvergeError,
-> {
-    let validated =
-        converge_sandbox::validate_prepared_with_config(target, plan, &config.config).await?;
-    let mut verification = validated.report().clone();
-    if !verification.passed {
-        let failed = verification.checks.iter().find(|check| !check.passed);
-        return Err(ConvergeError::Validation(format!(
-            "required sandbox check failed: {}",
-            failed.map_or("no check result", |check| check.stderr.as_str())
-        )));
-    }
-    let mut transaction = converge_executor::ApplicationTransaction::begin(
-        target,
-        validated.root(),
-        plan,
-        &verification,
-    )?;
-    match transaction.synchronize(plan, &config.config).await {
-        Ok(checks) => verification.checks.extend(checks),
-        Err(error) => return Err(transaction.rollback(&error)),
-    }
-    let receipt = transaction.commit(|receipt| {
-        let final_snapshot = converge_discovery::discover(target)?;
-        let graph = converge_graph::build_graph(&final_snapshot);
-        let state = converge_store::Store::open(&target.join(".converge/state.db"))?;
-        let audit = serde_json::to_string(&serde_json::json!({"receipt": receipt, "verification": verification, "configuration": config, "plan": plan, "sourceFingerprintAfter": graph.source_fingerprint}))
-            .map_err(|error| ConvergeError::Invariant(error.to_string()))?;
-        state.record_application(&graph, &format!("apply:{}", receipt.snapshot_path), &audit)
-    })?;
-    Ok((verification, receipt))
-}
-
-fn execution_config(
-    target: &std::path::Path,
-    overrides: &converge_core::ConfigOverrides,
+async fn run(
+    root: &Path,
+    id: &str,
     yes: bool,
-) -> Result<converge_model::ConfigExplanation, ConvergeError> {
-    let mut overrides = overrides.clone();
-    if yes {
-        overrides.auto_apply = Some(true);
+    one: bool,
+    retry: bool,
+    online: bool,
+) -> Result<Value> {
+    if !yes {
+        return Err(Error(2, "run requires --yes for this plan".into()));
     }
-    effective_config(target, &overrides)
-}
-
-fn effective_config(
-    target: &std::path::Path,
-    overrides: &converge_core::ConfigOverrides,
-) -> Result<converge_model::ConfigExplanation, ConvergeError> {
-    let environment: BTreeMap<_, _> = std::env::vars()
-        .filter(|(name, _)| name.starts_with("CONVERGE_"))
-        .collect();
-    let user = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .map(|home| home.join(".config/converge/config.toml"));
-    converge_core::resolve_config(target, user.as_deref(), &environment, overrides)
-}
-
-fn requires_mutation(plan: &converge_model::RepairPlan) -> bool {
-    plan.actions
-        .iter()
-        .any(|action| !matches!(action, converge_model::RepairAction::NoChange { .. }))
-}
-
-fn print_solve_summary(report: &converge_model::SolveReport, dry_run: bool, yes: bool) {
-    println!(
-        "Plan {}: {}",
-        report.selected_plan.plan_id, report.selected_plan.objective
-    );
-    for action in &report.selected_plan.actions {
-        println!("  {}", action.id());
+    let store = Store::open(root, false)?;
+    let policy = store.policy(id)?;
+    if policy.online != online {
+        return Err(Error(2, "run must repeat the plan network policy".into()));
     }
-    if dry_run {
-        println!("Dry run complete; no host mutation occurred.");
-    } else if let Some(receipt) = &report.applied_changes {
-        println!(
-            "Applied {} files after isolated validation. Undo with: converge undo {}",
-            receipt.files.len(),
-            report.discovery.repository.target
-        );
-    } else if requires_mutation(&report.selected_plan) && !yes {
-        println!("Review the plan, then rerun with --yes to validate and apply it.");
-    } else if report.verification.as_ref().is_some_and(|item| item.passed) {
-        println!("Repository state passed isolated verification.");
+    drop(store);
+    let store = Store::open(root, true)?;
+    let _lease = sessions::enter(root)?;
+    transaction::ready(&store)?;
+    let s = scan::scan(root)?;
+    if store.fingerprint(id)? != s.fingerprint {
+        return Err(Error(5, "source changed, replan before running".into()));
+    }
+    let plan = plan::compile(&s, root, policy)?;
+    if id != plan.id {
+        return Err(Error(
+            5,
+            "stale plan, generate a new plan for the current checkout".into(),
+        ));
+    }
+    if !plan.blockers.is_empty() {
+        return Err(Error(4, plan.blockers.join("; ")));
+    }
+    let _claims = sessions::claim(root, &plan)?;
+    let events = store.events(id)?;
+    for (step, status) in plan.steps.iter().zip(plan.progress(&events)?) {
+        if status == "passed" {
+            continue;
+        }
+        if status != "ready" && !retry {
+            return Err(Error(
+                5,
+                "previous step failed or was interrupted. Inspect resume before --retry".into(),
+            ));
+        }
+        store.record(id, step.id, "started", json!({"task":step.task}))?;
+        let result = runner::execute(root, &plan, step).await;
+        match result {
+            Ok(data) => {
+                if !step.pipeline.is_empty() && step.pipeline != [Goal::Research] && {
+                    let live = scan::inventory(root, false)?;
+                    live.fingerprint != s.fingerprint || !live.issues.is_empty()
+                } {
+                    return Err(Error(5, "source changed while executing".into()));
+                }
+                store.record(id, step.id, "passed", data)?;
+            }
+            Err(e) => {
+                store.record(
+                    id,
+                    step.id,
+                    "failed",
+                    json!({"exitCode":e.0,"task":step.task,"manifest":step.manifest,"reason":match e.1.as_str(){
+ "no tests discovered"=>"emptySuite",_ if e.0==8=>"toolUnavailable",_ if e.1.ends_with("exceeded command timeout")=>"timeout",_=>"checkFailed"}}),
+                )?;
+                return Ok(response(
+                    "run",
+                    Some(&s),
+                    e.0,
+                    json!({"id":id,"step":step.id,"message":e.1}),
+                    &["resume", "review failure before --retry"],
+                ));
+            }
+        }
+        if one {
+            break;
+        }
+    }
+    handoff(&store, root, &s, id)
+}
+async fn dispatch(cmd: Cmd) -> Result<Value> {
+    match cmd {
+        Cmd::Cluster(c) => c.run().await,
+        Cmd::Compose(s) => compose::run(s).await,
+        Cmd::Authorize { path, id, yes, ttl } => grant::issue(&path.canonicalize()?, &id, yes, ttl),
+        Cmd::Package { path, request, yes } => {
+            packages::propose(&path.canonicalize()?, request, yes).await
+        }
+        Cmd::Apply {
+            path,
+            id,
+            yes,
+            online,
+        } => packages::apply(&path.canonicalize()?, &id, yes, online).await,
+        Cmd::Undo { path, id, yes } => transaction::undo(&path.canonicalize()?, &id, yes),
+        Cmd::Review { path, id } => packages::review(&path.canonicalize()?, &id),
+        Cmd::History { path } => transaction::history(&path.canonicalize()?),
+        Cmd::Run {
+            path,
+            id,
+            yes,
+            one,
+            retry,
+            online,
+        } => run(&path.canonicalize()?, &id, yes, one, retry, online).await,
+        Cmd::Plan {
+            path,
+            goal,
+            project,
+            port,
+            then,
+            recipe,
+            online,
+            timeout,
+            save,
+        } => read(
+            &path.canonicalize()?,
+            "plan",
+            "",
+            Policy {
+                goal,
+                then,
+                recipe,
+                project,
+                port,
+                online,
+                timeout,
+            },
+            save,
+        ),
+        other => {
+            let (path, op, arg) = match other {
+                Cmd::Context { path } => (path, "context", String::new()),
+                Cmd::Inspect { path } => (path, "inspect", String::new()),
+                Cmd::Impact { path, subject } => (path, "impact", subject),
+                Cmd::Check { path } => (path, "check", String::new()),
+                Cmd::Artifact { path, id } => (path, "artifact", id),
+                Cmd::Resume { path, id } => (path, "resume", id),
+                Cmd::Plans { path } => (path, "plans", String::new()),
+                _ => unreachable!(),
+            };
+            read(&path.canonicalize()?, op, &arg, Policy::default(), false)
+        }
     }
 }
-
-fn serde_json_escape(value: &str) -> String {
-    serde_json::to_string(value).unwrap_or_else(|_| "\"serialization error\"".to_owned())
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) if e.exit_code() == 2 && std::env::args_os().any(|a| a == "--json") => {
+            println!("{}", problem(Error(2, e.to_string())));
+            return ExitCode::from(2);
+        }
+        Err(e) => e.exit(),
+    };
+    let cmd = cli.cmd.unwrap_or_else(|| Cmd::Context {
+        path: PathBuf::from("."),
+    });
+    if let Cmd::Mcp {
+        action: Server::Serve { path, grant },
+    } = cmd
+    {
+        let result = match path.canonicalize() {
+            Ok(root) => mcp::serve(&root, grant).await,
+            Err(e) => Err(e),
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(3)
+            }
+        };
+    }
+    let v = dispatch(cmd).await.unwrap_or_else(problem);
+    if cli.json {
+        println!("{v}")
+    } else {
+        ui::show(&v);
+    }
+    ExitCode::from(v["exitCode"].as_u64().unwrap_or(10) as u8)
 }

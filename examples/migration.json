@@ -1,0 +1,4 @@
+[
+  {"name":"baseline","project":"api/pyproject.toml","goal":"test"},
+  {"name":"candidate","project":"api/pyproject.toml","goal":"update","then":["verify","test"],"after":["baseline"]}
+]

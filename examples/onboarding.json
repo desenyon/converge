@@ -1,0 +1,5 @@
+[
+  {"name":"inventory-api","project":"api/pyproject.toml","goal":"research"},
+  {"name":"verify-api","project":"api/pyproject.toml","goal":"verify","after":["inventory-api"]},
+  {"name":"verify-web","project":"web/package.json","goal":"verify"}
+]

@@ -1,12 +1,20 @@
-# Current state
+# Converge 0.5.0 verification
 
-- Active phase: first-release Python/uv hardening after Phase 6.
-- Active invariant: a nonempty required contract must pass in a copied target before the exact candidate reaches a host transaction; that transaction owns one writer lock through environment checks and persistence.
-- Implemented: effective typed configuration/provenance; scoped Python diagnostics; safe execution gating for one root PEP 621/uv project; missing-lock and environment actions; actual sandbox install and curated runtime imports; bounded process output/timeouts; unique attempt snapshots; journaled environment backup; lock-held apply/check/audit; explicit rollback failure and recovery; post-apply edit protection on new undo receipts; atomic graph/application-audit database updates.
-- Regression coverage: config types/precedence, empty verification, backend refusal, sibling projects, lock generation, real offline solve/undo/retry, environment overrides and relative paths, concurrent writers, all exposed transaction failure points, metadata/audit failure, broken backup recovery, bounded output, timeout and network policy.
-- Architecture: Rust 2024 crate boundaries preserved; uv remains external and authoritative; rusqlite with explicit migrations; Tree-sitter imports; no new major dependency family.
-- Contracts: public schemas remain 1.0.0; no SQLite table migration; internal metadata adds defaulted prior-receipt and post-apply fingerprint fields. New snapshots use attempt UUIDs; old plan-named snapshots remain readable.
-- Limitations: discovery-only alternate/mixed/nested backends; no project test/lint/type/security discovery, OS sandbox, process-tree limit, broad solver, or MCP transport. File/SQLite commit points are separate; undo does not append audit or refresh the derived graph; old snapshots lack new edit protection.
-- Immediate next work: broaden authoritative backend fixtures for local/Git/native dependency cases and implement audited recovery lifecycle before expanding execution backends.
-- First validation command: `cargo test --workspace --all-features --locked -j 2` (requires uv and installed compatible Python). See HANDOFF for publication/check evidence.
-- Local validation completed: 55 default workspace tests and the separately invoked real public-registry acceptance passed; formatting, strict Clippy, release build, rustdoc, installer acceptance and release-binary offline plan/apply/verify/undo smoke passed. Hosted platform/quality results are tracked on the improvement branch's CI run.
+The [CI workflow](../.github/workflows/ci.yml) checks Linux, macOS and Windows before preparing attested packages. The CLI response schema is versioned independently at `2.0.0`.
+
+## Local verification
+
+- On Apple Silicon macOS, 44 default tests passed with Rust 1.96. Strict Clippy, rustfmt and rustdoc passed. LLVM coverage reported 74.37% line coverage. Docker Compose and Kubernetes each have an additional opt-in live test.
+- All five JSON recipes passed on a two-project fixture. Each receipt was reopened by event reference. Tests cover unsupported client versions, invalid event data, replay across processes, competing claims, owner termination, expiration and affected versus full checks.
+- Package tests restored existing files and empty projects across ten simulated process interruption points each. A separate process test killed the parent during actual uv sync and resumed with undo. These tests address interrupted processes, not filesystem power loss.
+- Live Compose checks used two concurrent Python stacks with the same declared name, a SQLite health check, a dependent HTTP service, dynamic loopback endpoints and isolated volumes. A broken health check failed and an unrelated volume survived cleanup.
+- On disposable k3d, a revision change invalidated an approval. A valid Deployment image rollout passed, a deliberately unavailable image triggered verified rollback, and an unprivileged service account was denied. Only existing Deployment image changes are implemented.
+- With 10,001 files and warm caches, median context latency dropped from 61.51 to 58.14 ms with identical 514-byte JSON. Listing a saved plan dropped from 59.45 to 3.96 ms by reading local state directly. Each measurement used 17 fresh release processes on Apple Silicon, alternating the previous and current build. The fixture has one Python manifest and 10,000 small modules.
+- Cargo Audit, Cargo Deny and Cargo Machete checked the dependency graph. The [MITNC-1.0 license](../LICENSE) has a file-specific exception in Cargo Deny.
+
+## Operational limits
+
+- A copy isolates ordinary build outputs. Project commands can still access external files and the network. Package rollback covers the manifest, lock and managed environment. It cannot restore external side effects. Keep private backups and the original checkout path and executable until undo is no longer needed.
+- Plans are serial internally. Separate plans can overlap with different project claims. Port claims coordinate local Converge runs in a checkout. Other programs can race to use the same port. A forced kill releases process locks but may leave temporary files or Docker resources.
+- Impact is advisory. It follows directory ownership, declared package names, explicit Cargo membership, runtime and environment declarations and Compose references. Shared code and dynamic dependencies can be missed. All plan IDs still bind the full scanned tree. External runtime versions and remote systems can change within the 24-hour receipt lifetime.
+- MCP execution requires a local, single-use offline grant. The server cannot mutate host package state or operate infrastructure. Live Compose and cluster commands require trusted input. The CLI cannot apply changes to production clusters.

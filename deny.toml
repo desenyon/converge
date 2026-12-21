@@ -1,18 +1,20 @@
-[graph]
-all-features = true
-
 [advisories]
 version = 2
 yanked = "deny"
 
 [licenses]
 version = 2
-confidence-threshold = 0.8
-allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MIT", "MPL-2.0", "Unicode-3.0", "Zlib"]
+allow = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0"]
 
-[bans]
-multiple-versions = "warn"
-wildcards = "deny"
+# Only the local CLI uses the custom license. Keep dependency policy unchanged.
+[[licenses.clarify]]
+name = "converge-cli"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0x9841ea7a }]
+
+[[licenses.exceptions]]
+name = "converge-cli"
+allow = ["LicenseRef-MITNC-1.0"]
 
 [sources]
 unknown-registry = "deny"

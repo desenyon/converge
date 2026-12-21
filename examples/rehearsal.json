@@ -1,0 +1,15 @@
+[
+  {
+    "name": "backend",
+    "project": "api/pyproject.toml",
+    "goal": "update",
+    "then": ["test"]
+  },
+  {
+    "name": "frontend",
+    "project": "web/package.json",
+    "goal": "test",
+    "then": ["build"],
+    "after": ["backend"]
+  }
+]

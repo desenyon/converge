@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.concatenate.dev/converge/recipe-2.0.0.json",
+  "type":"array",
+  "minItems":1,
+  "maxItems":100,
+  "items":{
+    "type":"object",
+    "required":["name","project","goal"],
+    "additionalProperties":false,
+    "properties":{
+      "name":{"type":"string","pattern":"^[a-zA-Z0-9_.-]{1,80}$","not":{"const":"inventory"}},
+      "project":{"type":"string","minLength":1},
+      "goal":{"enum":["research","verify","test","build","update"]},
+      "then":{"type":"array","uniqueItems":true,"items":{"enum":["verify","test","build"]}},
+      "after":{"type":"array","items":{"type":"string"}}
+    }
+  }
+}
