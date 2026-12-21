@@ -200,6 +200,30 @@ impl Session<'_> {
             }
             "cargo" => {
                 c.env("CARGO_TARGET_DIR", self.dir.join("target"));
+                // rustc needs the Visual Studio locator and SDK paths. Without
+                // them a Git installation's Unix link.exe can shadow MSVC.
+                #[cfg(windows)]
+                for key in [
+                    "ProgramFiles(x86)",
+                    "ProgramFiles",
+                    "ProgramData",
+                    "LOCALAPPDATA",
+                    "WINDIR",
+                    "SystemDrive",
+                    "VSINSTALLDIR",
+                    "VCINSTALLDIR",
+                    "VCToolsVersion",
+                    "VSCMD_ARG_TGT_ARCH",
+                    "WindowsSdkDir",
+                    "WindowsSDKVersion",
+                    "INCLUDE",
+                    "LIB",
+                    "LIBPATH",
+                ] {
+                    if let Some(value) = std::env::var_os(key) {
+                        c.env(key, value);
+                    }
+                }
             }
             _ => return Err(Error(8, "unsupported project adapter".into())),
         }
