@@ -392,3 +392,24 @@ fn saved_plan_listing_does_not_scan_the_live_tree() {
         plan["fingerprint"]
     );
 }
+
+#[test]
+fn verification_receipt_cannot_stand_in_for_tests_on_the_same_manifest() {
+    let d = project();
+    let root = d.path();
+    let verify = call(root, "plan", &["--goal", "verify", "--save"], 0);
+    let test = call(root, "plan", &["--goal", "test", "--save"], 0);
+    let verify_id = verify["id"].as_str().unwrap();
+    let test_id = test["id"].as_str().unwrap();
+    call(root, "run", &[verify_id, "--yes"], 0);
+    call(root, "run", &[test_id, "--yes", "--one"], 0);
+    let db = rusqlite::Connection::open(root.join(".converge/work.db")).unwrap();
+    db.execute(
+        "INSERT INTO events(plan,step,state,receipt)
+         SELECT ?1,step,state,receipt FROM events WHERE plan=?2 AND step=1 AND state='passed'",
+        [test_id, verify_id],
+    )
+    .unwrap();
+    call(root, "resume", &[test_id], 10);
+    call(root, "run", &[test_id, "--yes"], 10);
+}

@@ -353,13 +353,15 @@ async fn run(
         store.record(id, step.id, "started", json!({"task":step.task}))?;
         let result = runner::execute(root, &plan, step).await;
         match result {
-            Ok(data) => {
+            Ok(mut data) => {
                 if !step.pipeline.is_empty() && step.pipeline != [Goal::Research] && {
                     let live = scan::inventory(root, false)?;
                     live.fingerprint != s.fingerprint || !live.issues.is_empty()
                 } {
                     return Err(Error(5, "source changed while executing".into()));
                 }
+                data["planId"] = json!(id);
+                data["stepId"] = json!(step.id);
                 store.record(id, step.id, "passed", data)?;
             }
             Err(e) => {

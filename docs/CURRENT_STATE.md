@@ -1,10 +1,10 @@
 # Converge 0.5.0 verification
 
-The [CI workflow](../.github/workflows/ci.yml) checks Linux, macOS and Windows before preparing attested packages. The CLI response schema is versioned independently at `2.0.0`.
+The [CI workflow](https://github.com/desenyon/converge/actions/workflows/ci.yml) checks Linux, macOS and Windows before preparing attested packages. The CLI response schema is versioned independently at `2.0.0`.
 
 ## Local verification
 
-- On Apple Silicon macOS, 44 default tests passed with Rust 1.96. Strict Clippy, rustfmt and rustdoc passed. LLVM coverage reported 74.37% line coverage. Docker Compose and Kubernetes each have an additional opt-in live test.
+- On Apple Silicon macOS, 45 default tests passed with Rust 1.96. Strict Clippy, rustfmt and rustdoc passed. LLVM coverage reported 74.4% line coverage. Docker Compose and Kubernetes each have an additional opt-in live test.
 - All five JSON recipes passed on a two-project fixture. Each receipt was reopened by event reference. Tests cover unsupported client versions, invalid event data, replay across processes, competing claims, owner termination, expiration and affected versus full checks.
 - Package tests restored existing files and empty projects across ten simulated process interruption points each. A separate process test killed the parent during actual uv sync and resumed with undo. These tests address interrupted processes, not filesystem power loss.
 - Live Compose checks used two concurrent Python stacks with the same declared name, a SQLite health check, a dependent HTTP service, dynamic loopback endpoints and isolated volumes. A broken health check failed and an unrelated volume survived cleanup.

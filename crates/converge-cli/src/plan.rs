@@ -279,6 +279,9 @@ impl Plan {
                 Some("failed") => "failed",
                 Some("passed") => {
                     let r = &event["receipt"];
+                    if r["planId"] != self.id || r["stepId"] != step.id {
+                        return Err(invalid());
+                    }
                     if step.manifest.is_none() || step.pipeline == [Goal::Research] {
                         let check = if step.manifest.is_none() {
                             "source inventory"

@@ -36,13 +36,13 @@ pub fn issue(root: &Path, id: &str, yes: bool, ttl: u64) -> Result<Value> {
     }
     let dir = directory(root)?;
     if !dir.try_exists()? {
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
         }
-        builder.create(&dir)?;
+        #[cfg(not(unix))]
+        fs::create_dir(&dir)?;
     }
     let expires = now()? + ttl;
     let mut f = tempfile::Builder::new()
